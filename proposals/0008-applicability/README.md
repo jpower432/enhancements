@@ -446,8 +446,9 @@ not choose its own.
 evaluated under the selection made for the item it belongs to, so the selection is the same for every
 assessment in the log. When a selection was applied, the log names the Policy and the groups
 it selected from each catalog. A log with no selection, such as a full catalog evaluation, leaves this
-out: every requirement was in play. A selection a tool takes from its own configuration counts too,
-because it is still a claim about what applies.
+out: every requirement was in play. Only a Policy selects. A tool that filters requirements by its own
+configuration during a run is not making a selection, and what it skips is a run-time result (see
+below).
 
 **Each assessment keeps its own groups.** An assessment log's `applicability` lists the groups the
 requirement belongs to, as it does today. A consumer can then apply its own Policy to the results
@@ -457,13 +458,13 @@ without fetching the catalog.
 
 | Outcome | Meaning |
 |:---|:---|
-| Absent from the log | The selection left it out: not listed, not in a selected group, or excluded. |
-| `Not Applicable` | The evaluator found, on this target, that the requirement does not apply: a repository with no releases, a host without the service a rule configures. The `message` must state the fact. |
+| Absent from the log | The Policy's selection left it out, before the run or when results were filtered afterwards: not listed, not in a selected group, or excluded. |
+| `Not Applicable` | The evaluator found during the run that a precondition of the requirement is false: a condition in its text (a repository with no releases, a host without the service a rule configures), or applicability groups that match none the run was given. The `message` must name the precondition. |
 | `Not Run` | The requirement applies and no evaluation was attempted: no check exists, the run stopped, a manual step is pending, or someone skipped it on purpose. The `message` should give the reason. |
 | `Unknown` | An evaluation began and reached no verdict. |
 
-A selection is a decision about a kind of thing. A run-time `Not Applicable` is a fact about one
-instance. XCCDF keeps the same line between `notselected` and `notapplicable`.
+A selection is a Policy's decision about a kind of thing. `Not Applicable` is a finding made during one
+run.
 
 **What makes a requirement not apply.** A requirement does not apply on a target when a condition it
 depends on is false there. The requirement presupposes something the target does not have: a rule
@@ -477,6 +478,17 @@ same finding can give different results:
 - "If sshd is installed, root login must be disabled" presupposes sshd, so a host without it is
   `Not Applicable`.
 
+A run can also be given applicability groups, as Privateer is through its plugin config. Only a Policy
+selects, so a requirement whose groups match none the run was given is not dropped. The evaluator
+records it `Not Applicable`, and the `message` names both lists, as go-gemara does today. Such a
+requirement never starts, so `start` stays optional for `Not Applicable`.
+
+A precondition of the check is different from one of the requirement. When a method needs data the
+requirement does not ask for, such as a Security Insights file that OSPS does not require, a target
+without that data still has to meet the requirement. The result is `Needs Review` when another method
+or a person can answer it, and `Unknown` when nothing can. Privateer's GitHub plugin already reports a
+missing Security Insights file as `Needs Review`.
+
 `Not Applicable` is a finding, and it is not a failure. It needs a positive answer about the
 condition:
 
@@ -487,7 +499,7 @@ condition:
 The term means something else in a Statement of Applicability. There, "not applicable" records a
 scoping exclusion with a justification, which this proposal calls the selection. Readers from GRC
 will bring that meaning with them, so the `#Result` documentation should say that `Not Applicable`
-is the evaluator's finding about one target
+is the evaluator's finding during a run
 ([gemara#779](https://github.com/gemaraproj/gemara/issues/779)).
 
 A requirement that was in play but has no entry in the log counts as `Not Run`. Absence means
@@ -575,17 +587,18 @@ them can ship in a minor release. The Policy changes should land before Policy i
 ([gemara#529](https://github.com/gemaraproj/gemara/issues/529)).
 
 The new EvaluationLog field is optional, so adding it is a minor change. The result definitions
-narrow `Not Applicable` without changing its shape. Logs written before them, by go-gemara and
-Privateer among others, use `Not Applicable` for requirements a selection filtered out. Readers cannot
-always tell those apart from run-time findings, though the message usually names both lists.
+document `Not Applicable` without changing its shape, and they match how go-gemara and Privateer use
+it today.
 
 ### Tooling
 
-- **go-gemara:** read applicability groups from the new location, and expose one selection function
-  the other tools can share. Selection moves out of `ControlEvaluation.Evaluate`, which today marks
-  filtered requirements `Not Applicable`; deprecate its applicability parameter before removing it.
-- **Privateer:** read the selection from a Gemara Policy instead of plugin config. Until then, leave
-  requirements the config filters out of the log and record the config's selection.
+- **go-gemara:** read applicability groups from the new location, and expose one function that applies
+  a Policy's selection, before a run or to results afterwards, which the other tools can share.
+  `ControlEvaluation.Evaluate` keeps its applicability parameter: a requirement it skips is a run-time
+  `Not Applicable`, and its message already names both lists.
+- **Privateer:** when given a Gemara Policy, leave out of the log what its selection leaves out and
+  record the selection. Applicability from plugin config stays a run setting, so what it skips stays
+  `Not Applicable`.
 - **complyctl and complypack:** resolve requirements through the Policy's profile and record the
   selection ([complyctl#1014](https://github.com/complytime/complyctl/issues/1014)).
 - **Published catalogs:** move applicability groups out of metadata, and rename `reference-id` to
@@ -611,15 +624,10 @@ always tell those apart from run-time findings, though the message usually names
    is credited to the log's author, which would credit the consumer. Should a derived log set every
    `executor`, or point back to the log it came from? Recording that link needs a field the schema
    does not have, so it may belong to a provenance proposal instead.
-4. **Who states the precondition.** Whether a condition is a precondition or what the requirement
-   asks for decides between `Not Applicable` and `Passed` or `Failed`. Should the catalog author
-   state it in the requirement text, or in a field of its own, or is it the evaluator's call? If only
-   the evaluator decides, a tool can turn a failure into `Not Applicable` and nothing in the log shows
-   it.
-5. **`start` on `Not Applicable`.** EvaluationLog does not require `start` for `Not Applicable`,
-   because it assumed nothing ran. Under these definitions the evaluator checked the target to reach
-   the finding, so something did run. Keep the exemption, or require `start`? Requiring it tightens a
-   stable schema, and logs that recorded filtered requirements as `Not Applicable` have no `start`.
+4. **Who states a requirement's precondition.** Whether a condition is a precondition or what the
+   requirement asks for decides between `Not Applicable` and `Passed` or `Failed`. Should the catalog
+   author state it in the requirement text, or in a field of its own? If only the evaluator decides,
+   a tool can turn a failure into `Not Applicable` and nothing in the log shows it.
 
 ### Test Plan
 
