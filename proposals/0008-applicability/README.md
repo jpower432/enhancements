@@ -5,7 +5,7 @@ authors:
   - "@jpower432"
 status: provisional  # provisional | implementable | implemented | deferred | rejected | withdrawn | replaced
 created: 2026-12-10
-last-updated: 2026-12-12
+last-updated: 2026-12-18
 tracking-issue: https://github.com/gemaraproj/enhancements/issues/8
 affected-repositories:
   - gemaraproj/gemara
@@ -124,10 +124,20 @@ Gemara's own guidance how-to teaches the tagging use: its example declares `cont
 
 Contributors want more of it. In #653, tags on risk, threat, and vector catalogs would let an
 authoring tool hide desktop threats while someone writes a mobile risk, and check that a risk only cites
-threats with matching tags. In
+threats with matching tags. [gemara#754](https://github.com/gemaraproj/gemara/issues/754) asks for the
+same thing through catalog `imports` on every artifact type: tag MITRE ATT&CK vectors `Enterprise` or
+`Mobile` and a CRA guidance catalog `PDE` or `Reporting`, show an author only the entries that match,
+and reject a document that cites an entry outside them. In
 [finos/common-cloud-controls#1321](https://github.com/finos/common-cloud-controls/issues/1321), a tag
 would tell a test implementer whether a requirement needs a behavioral test, a policy check, or a human.
-These are real needs. They are tagging and filtering, not a decision about what applies.
+These are real needs. They are tagging and filtering, not a decision about what applies. ATT&CK's
+Enterprise and Mobile are platforms, which describe the kind of asset; `Reporting` is a domain, which
+a catalog group already covers.
+
+They also show the `imports` confusion described above. A threat catalog does not reach vectors
+through `imports`: each threat cites vectors in its own `vectors` field, and a risk cites threats in
+`threats`. Catalog `imports` pulls entries into the catalog itself. What #754 wants to limit is what a
+document may cite, which no `imports` field controls.
 
 ### Selection happens outside the schema
 
@@ -209,11 +219,12 @@ checked.
 ### Non-Goals
 
 - **Labels.** A descriptive, multi-valued tag that any catalog could carry, for display and filtering
-  in tools. It covers the tagging uses above and the authoring tool described in #653. A separate proposal
-  should define it, including the shared vocabulary that consistency checks between documents would
-  need. A Policy's profile never selects by label. Assessment plans could address requirements by label
-  once labels exist, as CCC needs for assigning evaluation methods; that is addressing, not a decision
-  about what applies.
+  in tools. It covers the tagging uses above, the authoring tool described in #653, and the filtering
+  and citation checks in #754. A separate proposal should define it, including the shared vocabulary
+  that consistency checks between documents would need: a threat tagged `mobile` and a risk tagged
+  `Mobile` must match for a check to work. A Policy's profile never selects by label. Assessment
+  plans could address requirements by label once labels exist, as CCC needs for assigning evaluation
+  methods; that is addressing, not a decision about what applies.
 - **Exclusion rationale.** Recording why a Policy excludes a requirement is
   [gemara#641](https://github.com/gemaraproj/gemara/issues/641).
 - **Assurance as a selectable vertical.** A Policy can already require an independent executor, a
@@ -237,9 +248,13 @@ checked.
 - **Checking that references resolve.** This proposal defines the shape of a pointer.
   [Proposal 0009](https://github.com/gemaraproj/enhancements/pull/10) checks that each one resolves.
 - **Selecting by applicability in catalog `imports`.** A catalog that pulls in another catalog's
-  entries names them by id. Selecting by group would also need a rule for which groups the imported
-  entries carry in the importing catalog
-  ([gemara#436](https://github.com/gemaraproj/gemara/issues/436)), and no use case needs it yet.
+  entries names them by id. The request for it
+  ([gemara#754](https://github.com/gemaraproj/gemara/issues/754)) is about limiting what an author can
+  cite, which is a view in a tool and a consistency check; that belongs to labels and
+  [proposal 0009](https://github.com/gemaraproj/enhancements/pull/10). Deciding what applies happens in
+  a Policy's profile, not in a catalog. Selecting by group in `imports` would also need a rule for which
+  groups the imported entries carry in the importing catalog
+  ([gemara#436](https://github.com/gemaraproj/gemara/issues/436)).
 - **Named, reusable selections** shared across Policies, like NIST overlays, and policy inheritance.
 - **Linking scope dimensions to applicability groups.** A Policy's scope says who is governed, and its
   profile records what applies to them. Checking that the two agree, such as `sensitivity: red`
@@ -377,8 +392,13 @@ The fields combine as an intersection:
 A guideline that lists no applicability groups can be selected only by id.
 
 A profile applies to every item the Policy governs. A Policy whose owner wants different
-requirements for different kinds of item splits into one Policy per kind. Stacked groups need nothing
-extra: an entry lists every level it belongs to, so a maturity-2 Policy selects `maturity-2` alone.
+requirements for different kinds of item splits into one Policy per kind. A manufacturer whose mobile
+devices are sold in the EU and elsewhere writes one Policy for the EU-market devices, whose profile
+adopts the CRA guidance, and one for the rest, which does not. Being sold in the EU is a trait of the
+kind of product, so it is an applicability decision, made by choosing catalogs.
+
+Stacked groups need nothing extra: an entry lists every level it belongs to, so a maturity-2 Policy
+selects `maturity-2` alone.
 
 Two examples from the OSPS Baseline show how this works:
 
@@ -444,6 +464,31 @@ without fetching the catalog.
 
 A selection is a decision about a kind of thing. A run-time `Not Applicable` is a fact about one
 instance. XCCDF keeps the same line between `notselected` and `notapplicable`.
+
+**What makes a requirement not apply.** A requirement does not apply on a target when a condition it
+depends on is false there. The requirement presupposes something the target does not have: a rule
+about sshd's configuration presupposes sshd, and a rule about release branches presupposes releases.
+The evaluator checks the condition, finds it false, and names it in the `message`.
+
+The condition has to be a precondition of the requirement, not what the requirement asks for. The
+same finding can give different results:
+
+- "telnet must not be installed" asks for absence, so a host without telnet is `Passed`.
+- "If sshd is installed, root login must be disabled" presupposes sshd, so a host without it is
+  `Not Applicable`.
+
+`Not Applicable` is a finding, and it is not a failure. It needs a positive answer about the
+condition:
+
+- When the evaluator cannot tell whether the condition holds, for example because it cannot read
+  the package list, the result is `Unknown`.
+- Missing evidence for what the requirement asks is `Failed` or `Unknown`, never `Not Applicable`.
+
+The term means something else in a Statement of Applicability. There, "not applicable" records a
+scoping exclusion with a justification, which this proposal calls the selection. Readers from GRC
+will bring that meaning with them, so the `#Result` documentation should say that `Not Applicable`
+is the evaluator's finding about one target
+([gemara#779](https://github.com/gemaraproj/gemara/issues/779)).
 
 A requirement that was in play but has no entry in the log counts as `Not Run`. Absence means
 "filtered" only for requirements the recorded selection left out, which is why the selection must be
@@ -566,6 +611,15 @@ always tell those apart from run-time findings, though the message usually names
    is credited to the log's author, which would credit the consumer. Should a derived log set every
    `executor`, or point back to the log it came from? Recording that link needs a field the schema
    does not have, so it may belong to a provenance proposal instead.
+4. **Who states the precondition.** Whether a condition is a precondition or what the requirement
+   asks for decides between `Not Applicable` and `Passed` or `Failed`. Should the catalog author
+   state it in the requirement text, or in a field of its own, or is it the evaluator's call? If only
+   the evaluator decides, a tool can turn a failure into `Not Applicable` and nothing in the log shows
+   it.
+5. **`start` on `Not Applicable`.** EvaluationLog does not require `start` for `Not Applicable`,
+   because it assumed nothing ran. Under these definitions the evaluator checked the target to reach
+   the finding, so something did run. Keep the exemption, or require `start`? Requiring it tightens a
+   stable schema, and logs that recorded filtered requirements as `Not Applicable` have no `start`.
 
 ### Test Plan
 
@@ -598,3 +652,5 @@ applicability as a tag have nowhere to move those values.
 
 - 2026-12-10: Proposal opened
 - 2026-12-12: Scope widened to cross-artifact addressing
+- 2026-12-15: Addressed gemara#754 (applicability filtering in catalog `imports`)
+- 2026-12-18: Defined what makes a requirement `Not Applicable` (gemara#779)
